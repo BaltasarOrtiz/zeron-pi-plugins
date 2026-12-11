@@ -94,7 +94,7 @@ Test runner: `node --test tests/*.test.mjs` for the shared bridge; `node scripts
 | A1 | S9 | inline | done | Repository created; this ledger |
 | A2 | S1, S2, S8 | inline | done | Shared bridge, fixtures, 14 node:test cases — `f5be27d` |
 | A3 | S1, S2, S8 | inline | done | `pi-profiles` service — `816e424` |
-| A4 | S3 | inline | done (runtime pending) | Composer chip + page + settings; chip follows `chat_model`; page opens on the last choice — `816e424`, `01661e8`, `a0b0473` |
+| A4 | S3 | inline | done (runtime pending) | Composer chip + page + settings; chip follows `chat_model`; page opens on the last choice; selection stable — `816e424`, `01661e8`, `a0b0473`, `01749ec`, `7c48e81` |
 | A5 | S4, S8 | inline | done | `pi-subagents` service + watcher — `13a38ff` |
 | A6 | S4 | inline | done (runtime pending) | Sidebar page + thread view — `13a38ff` |
 | A7 | S7 | inline | partial | Manifests/settings/README done; sign/export/install not run (no running Zeron) |
@@ -146,3 +146,6 @@ Commit `01661e8`. The composer chip now reads `zeron.chat_model(session.id)` (pe
 
 ### L8 — Page starts on the last choice (2026-12-11)
 Commit `a0b0473`. The profile page opens on the last chosen profile when it still exists, else the store's active profile. The page now says that Pi reads the store at session start, so a running chat keeps its binding; only new chats take the edit.
+
+### L9 — Chip stability (2026-12-11)
+Commits `01749ec`, `7c48e81`. Each profile chip captures its own profile name. The chip keeps the user's chosen profile and only falls back to `chat_model` when no profile has been chosen, so applying a profile is not immediately overwritten by the old chat model.
