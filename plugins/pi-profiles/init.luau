@@ -421,14 +421,15 @@ local function ProfilesPage(): Node
 
 	local chips = {}
 	for _, profile in d.names do
+		local picked = profile
 		table.insert(
 			chips,
 			Button({
-				profile,
+				picked,
 				size = "xs",
-				tone = if profile == name then "primary" else "secondary",
+				tone = if picked == name then "primary" else "secondary",
 				on_click = function()
-					choose(profile)
+					choose(picked)
 				end,
 			})
 		)
