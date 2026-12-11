@@ -1,0 +1,28 @@
+{
+  "task": {
+    "id": "run-1",
+    "agent": "worker",
+    "status": "running",
+    "model": "anthropic/claude-haiku-4",
+    "modelSource": "binding",
+    "thinking": "low",
+    "cwd": "/work/example",
+    "parentSessionId": "session-1",
+    "createdAt": 1000,
+    "startedAt": 1000,
+    "lastActivityAt": 1000,
+    "turns": 2,
+    "toolCalls": 5,
+    "usage": { "input": 10, "output": 20, "total": 30 },
+    "prompt": "SECRET PROMPT",
+    "result": "SECRET RESULT",
+    "error": "SECRET ERROR"
+  },
+  "thread": {
+    "version": 3,
+    "items": [
+      { "kind": "text", "text": "Mapping the repository." },
+      { "kind": "tool", "name": "read", "args": "{\"path\":\"README.md\"}", "running": false, "output": "# Project" }
+    ]
+  }
+}

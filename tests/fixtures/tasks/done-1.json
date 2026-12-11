@@ -1,0 +1,18 @@
+{
+  "task": {
+    "id": "done-1",
+    "agent": "review",
+    "status": "completed",
+    "model": "anthropic/claude-sonnet-4",
+    "thinking": "high",
+    "cwd": "/work/example",
+    "parentSessionId": "session-1",
+    "createdAt": 900,
+    "startedAt": 900,
+    "endedAt": 950,
+    "turns": 4,
+    "toolCalls": 9,
+    "usage": { "input": 100, "output": 200 }
+  },
+  "thread": { "items": [] }
+}

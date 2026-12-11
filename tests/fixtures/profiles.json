@@ -1,0 +1,21 @@
+{
+  "kind": "gentle-pi.agent_model_profiles",
+  "version": 1,
+  "profiles": {
+    "team": {
+      "orchestrator": { "model": "anthropic/claude-sonnet-4", "thinking": "high" },
+      "worker": { "model": "anthropic/claude-haiku-4", "thinking": "low" },
+      "review": { "model": "openrouter/anthropic/claude-3.5-sonnet", "thinking": "high" }
+    },
+    "local": {
+      "orchestrator": { "model": "aperture/deepseek-v4.1-flash" },
+      "worker": { "model": "aperture/deepseek-v4.1-flash", "thinking": "high" }
+    },
+    "empty": {
+      "orchestrator": { "model": "x/y" }
+    }
+  },
+  "active": "team",
+  "workflow": { "team": { "orchestratorMode": "full-delegation" } },
+  "custom": { "keep": "me" }
+}

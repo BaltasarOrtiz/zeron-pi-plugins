@@ -1,0 +1,4 @@
+dist/
+node_modules/
+*.zeron-plugin
+.DS_Store
