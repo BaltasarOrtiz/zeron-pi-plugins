@@ -30,6 +30,32 @@ function cut(value, max) {
 	return s.length <= max ? s : s.slice(0, max) + "\u2026";
 }
 
+function formatArgs(value, max) {
+	if (typeof value === "string") return cut(value, max);
+	if (!value || typeof value !== "object") return "";
+	if (Array.isArray(value)) {
+		try {
+			return cut(JSON.stringify(value), max);
+		} catch {
+			return "";
+		}
+	}
+	const entries = Object.entries(value).filter(([, v]) => v !== undefined && v !== null && v !== "");
+	if (entries.length === 0) return "";
+	if (entries.length === 1 && typeof entries[0][1] === "string") {
+		return cut(`${entries[0][0]}: ${entries[0][1]}`, max);
+	}
+	const flat = entries.every(([, v]) => typeof v === "string" || typeof v === "number" || typeof v === "boolean");
+	if (flat && entries.length <= 4) {
+		return cut(entries.map(([k, v]) => `${k}: ${v}`).join(" · "), max);
+	}
+	try {
+		return cut(JSON.stringify(value), max);
+	} catch {
+		return "";
+	}
+}
+
 function expandHome(value, home) {
 	const raw = text(value);
 	if (raw === "~") return home;
@@ -81,6 +107,77 @@ function resolveAnswer(input) {
 
 function readJson(file) {
 	return JSON.parse(fs.readFileSync(file, "utf8"));
+}
+
+const TASK_HEAD_BYTES = 32768;
+const TASK_PREFIX = '{"task":{';
+const ACTIVE_HINT_RE = /"(?:queued|running|waiting)"/;
+
+function findObjectEnd(str, start) {
+	let depth = 0;
+	let inString = false;
+	let escaped = false;
+	for (let i = start; i < str.length; i += 1) {
+		const ch = str.charCodeAt(i);
+		if (inString) {
+			if (escaped) {
+				escaped = false;
+			} else if (ch === 92) {
+				escaped = true;
+			} else if (ch === 34) {
+				inString = false;
+			}
+			continue;
+		}
+		if (ch === 34) {
+			inString = true;
+		} else if (ch === 123) {
+			depth += 1;
+		} else if (ch === 125) {
+			depth -= 1;
+			if (depth === 0) return i;
+		}
+	}
+	return -1;
+}
+
+// Reads only the `task` object without parsing huge `thread.items` payloads.
+// When `onlyActive` is true (older files past `limit`), skips JSON.parse for
+// inactive tasks whose bounded `task` slice holds no active status token.
+function readTaskHeader(file, onlyActive) {
+	const buf = Buffer.allocUnsafe(TASK_HEAD_BYTES);
+	let bytesRead = 0;
+	let fd;
+	try {
+		fd = fs.openSync(file, "r");
+		bytesRead = fs.readSync(fd, buf, 0, TASK_HEAD_BYTES, 0);
+	} finally {
+		if (fd !== undefined) {
+			try {
+				fs.closeSync(fd);
+			} catch {}
+		}
+	}
+	const chunk = buf.toString("utf8", 0, bytesRead);
+	if (bytesRead < TASK_HEAD_BYTES) {
+		if (onlyActive && !ACTIVE_HINT_RE.test(chunk)) {
+			return { skip: true };
+		}
+		const data = JSON.parse(chunk);
+		return { task: data && typeof data === "object" ? data.task : null };
+	}
+	if (chunk.startsWith(TASK_PREFIX)) {
+		const end = findObjectEnd(chunk, 8);
+		if (end > 8) {
+			const taskSlice = chunk.slice(8, end + 1);
+			if (onlyActive && !ACTIVE_HINT_RE.test(taskSlice)) {
+				return { skip: true };
+			}
+			return { task: JSON.parse(taskSlice) };
+		}
+	}
+	const data = readJson(file);
+	return { task: data && typeof data === "object" ? data.task : null };
 }
 
 function pinFileStatus(file) {
@@ -302,6 +399,8 @@ function taskView(task, file, mtimeMs, now, staleHours) {
 	return {
 		id: text(task.id),
 		agent: text(task.agent),
+		label: cut(task.explicitLabel || task.label, 120),
+		mode: text(task.mode),
 		status,
 		model: text(task.model),
 		modelSource: text(task.modelSource),
@@ -310,6 +409,7 @@ function taskView(task, file, mtimeMs, now, staleHours) {
 		parentSessionId: text(task.parentSessionId),
 		turns: Number(task.turns || 0),
 		toolCalls: Number(task.toolCalls || 0),
+		tokens: Number(task.tokens || 0),
 		usage: task.usage && typeof task.usage === "object" ? task.usage : {},
 		createdAt: Number(task.createdAt || 0),
 		startedAt: Number(task.startedAt || 0),
@@ -353,22 +453,31 @@ function tasksList(input) {
 	files.sort((a, b) => b.mtimeMs - a.mtimeMs);
 	let invalid = 0;
 	let activeTotal = 0;
+	let inactiveKept = 0;
 	const tasks = [];
 	for (const item of files) {
-		let data;
+		const onlyActive = inactiveKept >= limit;
+		let parsed;
 		try {
-			data = readJson(item.file);
+			parsed = readTaskHeader(item.file, onlyActive);
 		} catch {
-			invalid += 1;
+			if (!onlyActive) invalid += 1;
 			continue;
 		}
-		const task = data && typeof data === "object" ? data.task : null;
+		if (parsed.skip) continue;
+		const task = parsed.task;
 		if (!task || typeof task !== "object" || !task.id || !task.agent || !task.status) {
-			invalid += 1;
+			if (!onlyActive) invalid += 1;
 			continue;
 		}
+		const isActive = ACTIVE.has(text(task.status));
+		if (onlyActive && !isActive) continue;
 		const view = taskView(task, path.basename(item.file), item.mtimeMs, now, staleHours);
-		if (view.active) activeTotal += 1;
+		if (view.active) {
+			activeTotal += 1;
+		} else {
+			inactiveKept += 1;
+		}
 		tasks.push(view);
 	}
 	tasks.sort((a, b) => Number(b.active) - Number(a.active) || b.createdAt - a.createdAt);
@@ -395,6 +504,7 @@ function tasksThread(input) {
 	} catch {
 		return { ok: false, reason: "invalid_task" };
 	}
+	const task = data && data.task && typeof data.task === "object" ? data.task : {};
 	const thread = data && data.thread && typeof data.thread === "object" ? data.thread : {};
 	const all = Array.isArray(thread.items) ? thread.items : [];
 	const items = all.slice(-40).map((item) => {
@@ -403,7 +513,7 @@ function tasksThread(input) {
 			return {
 				kind: "tool",
 				name: cut(item.name, 80),
-				args: cut(item.args, 500),
+				args: formatArgs(item.args, 500),
 				running: item.running === true,
 				isError: item.isError === true,
 				output: cut(item.output, 500),
@@ -414,6 +524,11 @@ function tasksThread(input) {
 	return {
 		ok: true,
 		id,
+		label: cut(task.explicitLabel || task.label, 120),
+		prompt: cut(task.prompt, 4000),
+		result: cut(task.result, 8000),
+		error: cut(task.error, 1000),
+		lastStep: cut(task.lastStep, 200),
 		items,
 		dropped: Number(thread.dropped || 0),
 		truncated: all.length > items.length,

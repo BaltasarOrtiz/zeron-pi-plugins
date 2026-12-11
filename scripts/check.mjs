@@ -155,6 +155,7 @@ if (existsSync(sdk)) {
 	}
 }
 
+const HOME_PATH_RE = /\/(?:home|Users)\/[^/\s"'`]+\//;
 const offenders = [];
 function walk(dir) {
 	if (!existsSync(dir)) return;
@@ -163,7 +164,7 @@ function walk(dir) {
 		if (entry.isDirectory()) walk(file);
 		else if (entry.isFile() && /\.(luau|js|json|mjs)$/.test(entry.name)) {
 			const text = readFileSync(file, "utf8");
-			if (text.includes("/home/baltasar")) offenders.push(file);
+			if (HOME_PATH_RE.test(text)) offenders.push(file);
 		}
 	}
 }

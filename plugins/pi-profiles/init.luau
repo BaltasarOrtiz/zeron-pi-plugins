@@ -1,17 +1,24 @@
 local zeron = require("./zeron")("pi-profiles")
 
+local Dropdown = require("@ds/dropdown")
 local Select = require("@ds/select")
 local Button = require("@ds/button")
+local IconButton = require("@ds/icon_button").IconButton
+local Icon = require("@ds/icon")
 local Badge = require("@ds/badge")
 local Text = require("@ds/text")
 local TextField = require("@ds/text_field")
 local Settings = require("@ds/settings")
+local Tabs = require("@ds/tabs")
+local EmptyState = require("@ds/empty_state")
+local banner = require("@ds/banner")
+local skeleton = require("@ds/skeleton")
 
 local config_home = zeron.setting("config_home")
 local agent_home = zeron.setting("agent_home")
 local pin_mode = zeron.setting("pin_mode")
 local backup = zeron.setting("backup")
-local rev = zeron.store("pi-profiles.rev", 0)
+local rev = ui.state("pi-profiles.rev", 0)
 local chosen = zeron.store("pi-profiles.chosen", "")
 
 local THINKING = {
@@ -24,6 +31,13 @@ local THINKING = {
 	{ value = "xhigh", label = "X High" },
 	{ value = "max", label = "Max" },
 }
+
+local function trim(value: any): string
+	if type(value) ~= "string" then
+		return ""
+	end
+	return string.match(value, "^%s*(.-)%s*$") or ""
+end
 
 local function args(extra: any?): any
 	local out = extra or {}
@@ -42,7 +56,10 @@ local function service(): any
 	return zeron.service()
 end
 
-local function find_row(data: any, name: string): any?
+local function find_row(data: any, name: string?): any?
+	if type(data) ~= "table" or type(data.rows) ~= "table" or type(name) ~= "string" then
+		return nil
+	end
 	for _, row in data.rows do
 		if row.name == name then
 			return row
@@ -51,23 +68,35 @@ local function find_row(data: any, name: string): any?
 	return nil
 end
 
+-- Zeron's Pi model catalog uses `provider/modelId` without a `pi/` prefix
+-- (Zeron adds `pi/` itself when publishing to the composer).
 local function model_value(id: string): string?
-	if id == "" then
+	local clean = trim(id)
+	if clean == "" then
 		return nil
 	end
-	if string.sub(id, 1, 3) == "pi/" then
-		return id
+	if string.sub(clean, 1, 3) == "pi/" then
+		clean = string.sub(clean, 4)
 	end
-	return "pi/" .. id
+	return if clean ~= "" then clean else nil
+end
+
+local function short_model(id: string?): string
+	local clean = model_value(id or "")
+	if not clean then
+		return "no model"
+	end
+	local tail = string.match(clean, "/([^/]+)$")
+	return tail or clean
 end
 
 local function model_profile(data: any, model: string): string?
-	local id = model
-	if string.sub(id, 1, 3) == "pi/" then
-		id = string.sub(id, 4)
+	local id = model_value(model)
+	if id == nil or type(data) ~= "table" or type(data.rows) ~= "table" then
+		return nil
 	end
 	for _, row in data.rows do
-		if row.orchestrator.model == id then
+		if model_value(row.orchestrator.model) == id then
 			return row.name
 		end
 	end
@@ -78,15 +107,34 @@ local function why(res: any, fallback: string): string
 	if type(res) == "table" and type(res.error) == "string" and res.error ~= "" then
 		return res.error
 	end
-	if type(res) == "table" and type(res.reason) == "string" then
+	if type(res) == "table" and type(res.reason) == "string" and res.reason ~= "" then
 		return res.reason
 	end
 	return fallback
 end
 
+local function why_err(err: any): string
+	local text = trim(tostring(err))
+	if text ~= "" and text ~= "nil" then
+		return text
+	end
+	return zeron.reason(err)
+end
+
 local function short_path(path: string): string
 	local tail = string.match(path, "([^/]+/[^/]+)$")
 	return tail or path
+end
+
+local function row_summary(row: any): string
+	local model = short_model(if row.orchestrator then row.orchestrator.model else nil)
+	local thinking = trim(if row.orchestrator then row.orchestrator.thinking else nil)
+	local roles = if type(row.roles) == "table" then #row.roles else 0
+	local parts = { if thinking ~= "" then `{model} · {thinking}` else model }
+	if roles > 0 then
+		table.insert(parts, `{roles} role{if roles == 1 then "" else "s"}`)
+	end
+	return table.concat(parts, " · ")
 end
 
 -- Apply the profile's orchestrator to the chat and to new chats, and pin the
@@ -98,7 +146,8 @@ local function apply_profile(name: string, row: any, session: any?)
 		zeron.toast(`Profile {name} has no orchestrator model.`)
 		return
 	end
-	local effort = if row.orchestrator.thinking ~= "" then row.orchestrator.thinking else nil
+	local thinking = trim(row.orchestrator.thinking)
+	local effort = if thinking ~= "" and thinking ~= "off" then thinking else nil
 	local pending = 0
 	local failed = false
 	local done = false
@@ -120,11 +169,11 @@ local function apply_profile(name: string, row: any, session: any?)
 
 	local function step(): any
 		pending += 1
-		return function(ok: boolean?, why: string?)
+		return function(ok: boolean?, msg: string?)
 			if ok == false then
 				failed = true
-				if why then
-					zeron.toast(why)
+				if msg then
+					zeron.toast(msg)
 				end
 			end
 			finish()
@@ -132,99 +181,104 @@ local function apply_profile(name: string, row: any, session: any?)
 	end
 
 	local next_default = step()
-	local default_call = zeron.set_default_model({ harness = "pi", model = model, effort = effort })
-	default_call:after(function()
+	zeron.set_default_model({ harness = "pi", model = model, effort = effort }):after(function()
 		next_default(true)
 	end, function(err: any)
-		next_default(false, `New-chat model not changed: {zeron.reason(err)}`)
+		local reason = zeron.reason(err)
+		if reason == "already" then
+			next_default(true)
+		else
+			next_default(false, `New-chat model not changed: {why_err(err)}`)
+		end
 	end)
 
 	if session then
 		local next_chat = step()
-		local chat_call = zeron.set_model({ chat = session.id, model = model, effort = effort })
-		chat_call:after(function()
-			next_chat(true)
-		end, function(err: any)
-			next_chat(false, `Chat model not changed: {zeron.reason(err)}`)
-		end)
+		local function handle_chat_err(err: any)
+			local reason = zeron.reason(err)
+			if reason == "already" then
+				next_chat(true)
+			else
+				next_chat(false, `Chat model not changed: {why_err(err)}`)
+			end
+		end
 
-		local mode = pin_mode:get()
+		if thinking == "off" then
+			zeron.set_model({ chat = session.id, model = model, options = { pi_thinking = "off" } }):after(function()
+				next_chat(true)
+			end, function(err: any)
+				local reason = zeron.reason(err)
+				if reason == "already" then
+					next_chat(true)
+				elseif reason == "not_found" then
+					zeron.set_model({ chat = session.id, model = model }):after(function()
+						next_chat(true)
+					end, handle_chat_err)
+				else
+					next_chat(false, `Chat model not changed: {why_err(err)}`)
+				end
+			end)
+		else
+			zeron.set_model({ chat = session.id, model = model, effort = effort }):after(function()
+				next_chat(true)
+			end, handle_chat_err)
+		end
+
+		local mode = pin_mode:peek()
 		if session.cwd and mode ~= "off" then
 			local next_pin = step()
 			service():call("pin", args({ cwd = session.cwd, profile = name, mode = mode })):after(function(res: any)
 				if res and res.ok then
 					next_pin(true)
 				else
-					next_pin(false, `Pin not written: {if res then res.reason else "failed"}`)
+					next_pin(false, `Pin not written: {why(res, "failed")}`)
 				end
 			end, function(err: any)
-				next_pin(false, `Pin not written: {zeron.reason(err)}`)
+				next_pin(false, `Pin not written: {why_err(err)}`)
 			end)
 		end
 	end
 end
 
--- A tiny state adapter for the editable draft. It looks like ui.use_state to
--- @ds/text_field and @ds/select, so the draft stays in one place.
-local function state_of(get: () -> string, set: (string) -> ()): any
-	return setmetatable({
-		get = function(): string
-			return get()
-		end,
-		peek = function(): string
-			return get()
-		end,
-		set = function(value: string)
-			set(value)
-		end,
-	}, {})
-end
-
-local function deep_copy(value: any): any
-	if type(value) ~= "table" then
-		return value
-	end
-	local out = {}
-	for key, item in value do
-		out[key] = deep_copy(item)
-	end
-	return out
-end
-
-local function from_row(row: any): any
-	local roles = {}
-	for _, role in row.roles do
-		table.insert(roles, { agent = role.agent, model = role.model, thinking = role.thinking })
-	end
-	return {
-		name = row.name,
-		orchestrator = { model = row.orchestrator.model, thinking = row.orchestrator.thinking },
-		roles = roles,
-	}
-end
-
-local function ProfileChip(props: { session: any? }): Node
-	local data = ui.use_state(nil)
-	local value = ui.use_state(nil)
+-- Inline borderless chip inside #composer-toolbar (right beside the native
+-- ModelPicker), using Zeron's exact Dropdown `tone = "chip"` and popover look.
+local ProfileChip = ui.component(function(props: { session: any? }): Node
+	local data = ui.use_state(nil :: any)
+	local value = ui.use_state(nil :: string?)
 	local failed = ui.use_state(false)
+	local req = 0
 
 	local function load()
 		local _ = rev:get()
+		req += 1
+		local mine = req
 		service()
 			:call("read", args({ cwd = if props.session then props.session.cwd else nil }))
 			:after(function(res: any)
+				if mine ~= req then
+					return
+				end
 				if not res or not res.ok then
 					failed:set(true)
 					return
 				end
 				failed:set(false)
 				data:set(res)
-				local preferred = chosen:get()
-				local has_preferred = type(preferred) == "string" and table.find(res.names, preferred)
-				local current = if has_preferred then preferred elseif res.active ~= "" then res.active else res.names[1]
+				local preferred = chosen:peek()
+				local has_preferred = type(preferred) == "string" and table.find(res.names, preferred) ~= nil
+				local pinned = if res.pin and res.pin.winner then res.pin.winner.profile else nil
+				local has_pinned = type(pinned) == "string" and table.find(res.names, pinned) ~= nil
+				local current = if has_preferred
+					then preferred
+					elseif has_pinned then pinned
+					elseif res.active ~= "" then res.active
+					else res.names[1]
 				value:set(current)
-				if props.session and not has_preferred then
+				if props.session and not has_preferred and not has_pinned then
 					zeron.chat_model(props.session.id):after(function(model: any)
+						if mine ~= req then
+							return
+						end
 						local matched = model_profile(res, if model then model.model or "" else "")
 						if matched then
 							value:set(matched)
@@ -232,338 +286,564 @@ local function ProfileChip(props: { session: any? }): Node
 					end, function() end)
 				end
 			end, function()
+				if mine ~= req then
+					return
+				end
 				failed:set(true)
 			end)
 	end
 
 	ui.effect(load)
 
-	if failed:get() then
-		return Text({ "Pi profiles: unavailable", style = "caption", tone = "tertiary" })
-	end
-	local d = data:get()
-	if d == nil then
-		return Text({ "Pi profiles", style = "caption", tone = "tertiary" })
-	end
-	local options = {}
-	for _, name in d.names do
-		table.insert(options, { value = name, label = name })
-	end
-	return Select({
-		value = value,
-		options = options,
-		placeholder = "Profile",
-		size = "sm",
-		w = 170,
-		on_change = function(name: string)
-			local row = find_row(d, name)
-			if row then
-				chosen:set(name)
-				apply_profile(name, row, props.session)
-			end
-		end,
-	})
-end
-
-local function ProfilesPage(): Node
-	local data = ui.use_state(nil)
-	local selected = ui.use_state(nil)
-	local draft = ui.use_state(nil)
-	local error = ui.use_state(nil)
-	local busy = ui.use_state(false)
-	local adapters = ui.use_state({})
-
-	local function remember(row: any)
-		draft:set(from_row(row))
-	end
-
-	local function load()
-		error:set(nil)
-		service():call("read", args({})):after(function(res: any)
-			if not res or not res.ok then
-				error:set(why(res, "read failed"))
-				return
-			end
-			data:set(res)
-			local keep = selected:peek()
-			local preferred = chosen:get()
-			local name = if keep and table.find(res.names, keep)
-				then keep
-				elseif type(preferred) == "string" and table.find(res.names, preferred) then preferred
-				elseif res.active ~= "" then res.active
-				else res.names[1]
-			selected:set(name)
-			local row = find_row(res, name)
-			if row then
-				remember(row)
-			end
-		end, function(err: any)
-			error:set(zeron.reason(err))
-		end)
-	end
-
-	local function choose(name: string)
-		selected:set(name)
+	local function pinned_name(): string?
 		local d = data:get()
-		if d then
-			local row = find_row(d, name)
-			if row then
-				remember(row)
-			end
-		end
+		return if d and d.pin and d.pin.winner then d.pin.winner.profile else nil
 	end
 
-	local function field(profile: string, agent: string?, key: string): any
-		local cache_key = `{profile}/{agent or "orchestrator"}/{key}`
-		local all = adapters:peek()
-		local found = all[cache_key]
-		if found then
-			return found
+	local function items(): { Dropdown.Item }
+		local d = data:get()
+		local out: { Dropdown.Item } = {}
+		if not d or type(d.rows) ~= "table" then
+			return out
 		end
-		local get = function(): string
-			local d = draft:get()
-			if d == nil then
-				return ""
+		local pinned = pinned_name()
+		for _, row in d.rows do
+			local tag: string? = nil
+			if pinned == row.name then
+				tag = "pinned"
+			elseif d.active == row.name then
+				tag = "default"
 			end
-			if agent == nil then
-				return d.orchestrator[key] or ""
-			end
-			for _, role in d.roles do
-				if role.agent == agent then
-					return role[key] or ""
-				end
-			end
-			return ""
+			table.insert(out, {
+				value = row.name,
+				label = row.name,
+				icon = if pinned == row.name then "pin" else "tuning",
+				description = row_summary(row),
+				tag = tag,
+			})
 		end
-		local set = function(value: string)
-			local d = draft:get()
-			if d == nil then
-				return
+		return out
+	end
+
+	local in_chat = props.session ~= nil
+
+	return ui.row({
+		shrink = 0,
+		items = "center",
+		ui.presence(function(): string
+			if failed:get() then
+				return "failed"
 			end
-			local copy = deep_copy(d)
-			if agent == nil then
-				copy.orchestrator[key] = value
-			else
-				for _, role in copy.roles do
-					if role.agent == agent then
-						role[key] = value
-						break
+			local d = data:get()
+			if d ~= nil and (type(d.names) ~= "table" or #d.names == 0) then
+				return "empty"
+			end
+			return "picker"
+		end, function(mode: string): Node
+			if mode == "failed" then
+				return ui.button({
+					h = 24,
+					px = "$zeron.space.tight",
+					gap = "$zeron.space.tight",
+					items = "center",
+					rounded = "$radius.lg",
+					bg = "#00000000",
+					color = "$text.tertiary",
+					hover = { bg = "$hover", color = "$text.secondary" },
+					active = { bg = "$pressed", color = "$text.secondary" },
+					text_size = "$font.size.sm",
+					weight = "$font.weight.medium",
+					on_click = load,
+					Icon({ name = "tuning", size = 12 }),
+					"Pi profiles",
+				})
+			elseif mode == "empty" then
+				return ui.row({
+					h = 24,
+					px = "$zeron.space.tight",
+					gap = "$zeron.space.tight",
+					items = "center",
+					color = "$text.disabled",
+					Icon({ name = "tuning", size = 12 }),
+					Text({ "No Pi profiles", style = "caption", tone = "tertiary" }),
+				})
+			end
+			return Dropdown({
+				value = value,
+				items = items,
+				tone = "chip",
+				icon = "tuning",
+				label = "Pi profile",
+				placeholder = "Pi profile",
+				loading = function(): boolean
+					return data:get() == nil and not failed:get()
+				end,
+				detail = function(): string
+					local v = value:get()
+					if v and pinned_name() == v then
+						return "pin"
 					end
-				end
-			end
-			draft:set(copy)
-		end
-		local made = state_of(get, set)
-		all[cache_key] = made
-		return made
+					return ""
+				end,
+				search = false,
+				width = 280,
+				placement = { side = if in_chat then "top" else "bottom", align = "end", offset = 6 },
+				bottom_up = in_chat,
+				on_choose = function(name: string)
+					local d = data:peek()
+					local row = find_row(d, name)
+					if row then
+						chosen:set(name)
+						apply_profile(name, row, props.session)
+					end
+				end,
+				extra_when = function(): boolean
+					return find_row(data:get(), value:get()) ~= nil
+				end,
+				extra = ui.column({
+					w_full = true,
+					px = "$space.2",
+					py = "$space.1",
+					gap = "$zeron.space.hair",
+					ui.row({
+						w_full = true,
+						items = "center",
+						gap = "$space.2",
+						Text({
+							function(): string
+								local row = find_row(data:get(), value:get())
+								return if row then row_summary(row) else ""
+							end,
+							style = "label",
+							tone = "secondary",
+							truncate = true,
+							grow = 1,
+							min_w = 0,
+						}),
+						Badge.Badge({
+							function(): string
+								local m = pin_mode:get()
+								return if m == "off" or not m then "no pin" else `pin: {m}`
+							end,
+							size = "sm",
+							tone = "neutral",
+						}),
+					}),
+					Text({
+						"Changes this chat's model and pins subagent routing for new chats.",
+						style = "label",
+						tone = "tertiary",
+						wrap = true,
+					}),
+				}),
+			})
+		end),
+	})
+end)
+
+local ProfileEditor = ui.component(function(props: {
+	row: any,
+	is_active: boolean,
+	busy: any,
+	err_msg: any,
+	on_save: (changes: { any }) -> (),
+	on_apply: (name: string, row: any) -> (),
+}): Node
+	local row = props.row
+	local orch_model = ui.use_state(if row.orchestrator and type(row.orchestrator.model) == "string" then row.orchestrator.model else "")
+	local orch_thinking = ui.use_state(
+		if row.orchestrator and type(row.orchestrator.thinking) == "string" then row.orchestrator.thinking else ""
+	)
+
+	local role_states: { { agent: string, model: any, thinking: any } } = {}
+	local role_rows: { Node } = {}
+
+	for _, role in row.roles or {} do
+		local r_model = ui.use_state(if type(role.model) == "string" then role.model else "")
+		local r_thinking = ui.use_state(if type(role.thinking) == "string" then role.thinking else "")
+		table.insert(role_states, { agent = role.agent, model = r_model, thinking = r_thinking })
+		table.insert(
+			role_rows,
+			Settings.Row({
+				label = role.agent,
+				description = "Model and thinking level for this subagent role.",
+				stacked = true,
+				control = ui.row({
+					w_full = true,
+					gap = "$space.2",
+					items = "center",
+					TextField({
+						value = r_model,
+						placeholder = "provider/model (inherit if empty)",
+						size = "sm",
+						grow = 1,
+					}),
+					Select({
+						value = r_thinking,
+						options = THINKING,
+						size = "sm",
+						w = 140,
+					}),
+				}),
+			})
+		)
 	end
 
-	local function changes(): { any }
-		local d = draft:get()
-		if d == nil then
-			return {}
-		end
-		local list = {}
-		table.insert(list, { profile = d.name, role = "orchestrator", field = "model", value = d.orchestrator.model })
-		table.insert(
-			list,
-			{ profile = d.name, role = "orchestrator", field = "thinking", value = d.orchestrator.thinking }
-		)
-		for _, role in d.roles do
-			table.insert(list, { profile = d.name, role = role.agent, field = "model", value = role.model })
-			table.insert(list, { profile = d.name, role = role.agent, field = "thinking", value = role.thinking })
+	local function collect_changes(): { any }
+		local list = {
+			{ profile = row.name, role = "orchestrator", field = "model", value = trim(orch_model:peek()) },
+			{ profile = row.name, role = "orchestrator", field = "thinking", value = trim(orch_thinking:peek()) },
+		}
+		for _, item in role_states do
+			table.insert(list, { profile = row.name, role = item.agent, field = "model", value = trim(item.model:peek()) })
+			table.insert(list, { profile = row.name, role = item.agent, field = "thinking", value = trim(item.thinking:peek()) })
 		end
 		return list
 	end
 
-	local function save()
-		local d = draft:get()
-		if d == nil then
-			return
-		end
-		if d.orchestrator.model == "" then
-			zeron.toast("The orchestrator needs a model.")
-			return
-		end
+	return ui.column({
+		w_full = true,
+		gap = "$space.5",
+		Settings.Section({
+			title = "Orchestrator",
+			description = "Main chat model. New Pi chats start with this model and thinking level.",
+			trail = Button({
+				"Apply to new chats",
+				size = "xs",
+				tone = "ghost",
+				on_click = function()
+					props.on_apply(row.name, {
+						name = row.name,
+						orchestrator = { model = trim(orch_model:peek()), thinking = trim(orch_thinking:peek()) },
+						roles = row.roles,
+					})
+				end,
+			}),
+			Settings.Group({
+				Settings.Row({
+					label = row.name,
+					badge = if props.is_active then Badge.Badge({ "default", tone = "accent", size = "sm" }) else nil,
+					description = "Primary model ID (`provider/model`) and reasoning effort.",
+					stacked = true,
+					control = ui.row({
+						w_full = true,
+						gap = "$space.2",
+						items = "center",
+						TextField({
+							value = orch_model,
+							placeholder = "provider/model",
+							size = "sm",
+							grow = 1,
+						}),
+						Select({
+							value = orch_thinking,
+							options = THINKING,
+							size = "sm",
+							w = 140,
+						}),
+					}),
+				}),
+			}),
+		}),
+		if #role_rows > 0
+			then Settings.Section({
+				title = "Subagent routing",
+				description = "Models assigned to gentle-pi subagent roles when this profile is active or pinned.",
+				trail = Badge.Badge({ `{#role_rows}`, size = "sm", tone = "neutral" }),
+				Settings.Group(role_rows),
+			})
+			else nil,
+		ui.row({
+			w_full = true,
+			px = Settings.inset(),
+			gap = "$space.3",
+			items = "center",
+			Button({
+				"Save changes",
+				tone = "primary",
+				size = "sm",
+				busy = props.busy,
+				on_click = function()
+					if trim(orch_model:peek()) == "" then
+						zeron.toast("The orchestrator needs a model.")
+						return
+					end
+					props.on_save(collect_changes())
+				end,
+			}),
+			Text({
+				function(): string
+					return props.err_msg:get() or ""
+				end,
+				style = "caption",
+				tone = "danger",
+				grow = 1,
+				min_w = 0,
+			}),
+		}),
+	})
+end)
+
+local ProfilesPage = ui.component(function(_props: { [string]: any }): Node
+	local data = ui.use_state(nil :: any)
+	local data_rev = ui.use_state(0)
+	local selected = ui.use_state(nil :: string?)
+	local err_msg = ui.use_state(nil :: string?)
+	local busy = ui.use_state(false)
+	local loading = ui.use_state(false)
+	local req = 0
+
+	local function load()
+		req += 1
+		local mine = req
+		loading:set(true)
+		err_msg:set(nil)
+		service():call("read", args({})):after(function(res: any)
+			if mine ~= req then
+				return
+			end
+			loading:set(false)
+			if not res or not res.ok then
+				err_msg:set(why(res, "read failed"))
+				return
+			end
+			err_msg:set(nil)
+			data:set(res)
+			data_rev:set(data_rev:peek() + 1)
+			local keep = selected:peek()
+			local preferred = chosen:peek()
+			local name = if keep and table.find(res.names, keep) ~= nil
+				then keep
+				elseif type(preferred) == "string" and table.find(res.names, preferred) ~= nil then preferred
+				elseif res.active ~= "" then res.active
+				else res.names[1]
+			selected:set(name)
+		end, function(err: any)
+			if mine ~= req then
+				return
+			end
+			loading:set(false)
+			err_msg:set(why_err(err))
+		end)
+	end
+
+	local function save(changes: { any })
 		busy:set(true)
-		service():call("patch", args({ changes = changes(), backup = backup:get() ~= false })):after(function(res: any)
+		service():call("patch", args({ changes = changes, backup = backup:peek() ~= false })):after(function(res: any)
 			busy:set(false)
 			if not res or not res.ok then
 				local told = why(res, "write failed")
-				error:set(told)
+				err_msg:set(told)
 				zeron.toast(`Not saved: {told}`)
 				return
 			end
-			error:set(nil)
+			err_msg:set(nil)
 			rev:set(rev:peek() + 1)
 			zeron.toast(if res.changed == 0 then "No changes to save." else `Saved {res.changed} change(s).`)
 			load()
 		end, function(err: any)
 			busy:set(false)
-			error:set(zeron.reason(err))
-			zeron.toast(`Not saved: {zeron.reason(err)}`)
+			local reason = why_err(err)
+			err_msg:set(reason)
+			zeron.toast(`Not saved: {reason}`)
 		end)
 	end
 
 	ui.effect(load)
 
-	local d = data:get()
-	if d == nil then
-		return ui.column({
-			w_full = true,
-			p = "$space.6",
-			gap = "$space.3",
-			Text({ "Pi profiles", style = "title" }),
-			Text({
-				if error:get() then `Could not read the profiles: {error:get()}` else "Reading the profiles…",
-				style = "caption",
-				tone = if error:get() then "danger" else "tertiary",
-			}),
-			Button({ "Retry", size = "sm", tone = "secondary", on_click = load }),
-		})
-	end
-
-	local name = selected:get()
-	local now = draft:get()
-	if name == nil or now == nil then
-		return ui.column({ w_full = true, p = "$space.6", Text({ "No profiles found.", style = "body" }) })
-	end
-
-	local chips = {}
-	for _, profile in d.names do
-		local picked = profile
-		table.insert(
-			chips,
-			Button({
-				picked,
-				size = "xs",
-				tone = if picked == name then "primary" else "secondary",
-				on_click = function()
-					choose(picked)
-				end,
-			})
-		)
-	end
-
-	local group = {
-		Settings.Row({
-			label = "Orchestrator",
-			description = "The chat's model. New chats start with it.",
-			control = ui.row({
-				gap = "$space.2",
-				items = "center",
-				TextField({
-					value = field(name, nil, "model"),
-					placeholder = "provider/model",
-					size = "sm",
-					w = 260,
-				}),
-				Select({
-					value = field(name, nil, "thinking"),
-					options = THINKING,
-					size = "sm",
-					w = 132,
-				}),
-			}),
-		}),
-	}
-	for _, role in now.roles do
-		table.insert(
-			group,
-			Settings.Row({
-				label = role.agent,
-				description = "Subagent routing",
-				control = ui.row({
-					gap = "$space.2",
-					items = "center",
-					TextField({
-						value = field(name, role.agent, "model"),
-						placeholder = "provider/model",
-						size = "sm",
-						w = 260,
-					}),
-					Select({
-						value = field(name, role.agent, "thinking"),
-						options = THINKING,
-						size = "sm",
-						w = 132,
-					}),
-				}),
-			})
-		)
-	end
-
-	local here = zeron.context("session")
-
 	return ui.scroll({
 		h_full = true,
 		w_full = true,
+		fade = { 16, 16 },
+		fade_overflow = true,
 		ui.column({
 			w_full = true,
-			p = "$space.6",
-			gap = "$space.4",
-			max_w = 980,
-			ui.row({
+			min_h = "100%",
+			items = "center",
+			px = "$space.6",
+			py = "$space.6",
+			ui.column({
 				w_full = true,
-				items = "center",
-				gap = "$space.2",
-				Text({ "Pi profiles", style = "title" }),
-				ui.show(function(): boolean
-					return name == d.active
-				end, Badge.Badge({ "active", tone = "accent" })),
-				ui.div({ grow = 1 }),
-				Button({ "Reload", size = "sm", tone = "secondary", on_click = load }),
-			}),
-			Text({ d.path, style = "caption", tone = "tertiary" }),
-			Text({
-				"Editing writes profiles.json with a backup. Pi reads the store when a session starts, so a running chat keeps its binding. Applying a profile from the composer changes this chat's model and writes a pin for new chats in this repository; the running Pi session's subagent routing does not change.",
-				style = "caption",
-				tone = "secondary",
-			}),
-			ui.row({ flex_wrap = true, gap = "$space.2", table.unpack(chips) }),
-			ui.each({ now }, function(_item: any): Node
-				return Settings.Group(table.unpack(group))
-			end, {
-				key = function(item: any): string
-					return item.name
-				end,
-			}),
-			ui.row({
-				gap = "$space.2",
-				items = "center",
-				Button({
-					if busy:get() then "Saving…" else "Save changes",
-					tone = "primary",
-					size = "sm",
-					disabled = function(): boolean
-						return busy:get()
-					end,
-					on_click = save,
+				max_w = 880,
+				gap = "$space.5",
+				ui.row({
+					w_full = true,
+					px = Settings.inset(),
+					gap = "$space.3",
+					items = "center",
+					ui.column({
+						grow = 1,
+						min_w = 0,
+						gap = "$zeron.space.hair",
+						ui.row({
+							items = "center",
+							gap = "$space.2",
+							Text({ "Pi profiles", style = "title", heading = 1 }),
+							ui.show(function(): boolean
+								local d = data:get()
+								return d ~= nil and type(d.active) == "string" and d.active ~= ""
+							end, Badge.Badge({
+								function(): string
+									local d = data:get()
+									return if d and type(d.active) == "string" then `default: {d.active}` else ""
+								end,
+								tone = "accent",
+								size = "sm",
+							})),
+						}),
+						Text({
+							function(): string
+								local d = data:get()
+								local mode_now = pin_mode:get()
+								local here = zeron.context("session")
+								local parts = {}
+								if d and type(d.path) == "string" and d.path ~= "" then
+									table.insert(parts, d.path)
+								end
+								table.insert(parts, `pin: {if mode_now == "off" or not mode_now then "off" else mode_now}`)
+								if here and here.cwd then
+									table.insert(parts, short_path(here.cwd))
+								end
+								return table.concat(parts, " · ")
+							end,
+							style = "caption",
+							tone = "tertiary",
+							truncate = true,
+						}),
+					}),
+					IconButton({
+						icon = "refresh",
+						label = "Reload profiles",
+						tone = "quiet",
+						disabled = function(): boolean
+							return loading:get()
+						end,
+						on_click = load,
+					}),
 				}),
-				Text({ if error:get() then error:get() else "", style = "caption", tone = "danger" }),
-			}),
-			Text({
-				`Pinned for new chats: {if pin_mode:get() == "off" then "off" else pin_mode:get()}. Current folder: {short_path(
-					if here and here.cwd then here.cwd else "no chat"
-				)}`,
-				style = "caption",
-				tone = "tertiary",
+				ui.presence(function(): string
+					local d = data:get()
+					if d == nil then
+						return if err_msg:get() ~= nil then "error" else "loading"
+					end
+					if type(d.names) ~= "table" or #d.names == 0 then
+						return "empty"
+					end
+					return "ready"
+				end, function(mode: string): Node
+					if mode == "loading" then
+						return Settings.Group({
+							skeleton.Row({ lead = 24, title = 180, line = 240, trail = 96 }),
+							skeleton.Row({ lead = 24, title = 160, line = 220, trail = 96 }),
+							skeleton.Row({ lead = 24, title = 160, line = 220, trail = 96 }),
+						})
+					elseif mode == "error" then
+						return banner.Callout({
+							tone = "danger",
+							title = "Could not read profiles.json",
+							body = function(): string
+								return err_msg:get() or "read failed"
+							end,
+							action = { label = "Retry", on_click = load },
+						})
+					elseif mode == "empty" then
+						return EmptyState({
+							icon = "tuning",
+							title = "No Pi profiles found",
+							body = "Create a profile in ~/.pi/gentle-ai/profiles.json or check the folder in Settings.",
+							action = { label = "Reload", icon = "refresh", on_click = load },
+						})
+					end
+
+					return ui.column({
+						w_full = true,
+						gap = "$space.5",
+						ui.presence(function(): string
+							return tostring(data_rev:get())
+						end, function(_rev_key: string): Node
+							local d = data:peek()
+							local options = {}
+							if d and type(d.rows) == "table" then
+								for _, row in d.rows do
+									table.insert(options, {
+										value = row.name,
+										label = row.name,
+										count = if type(row.roles) == "table" then #row.roles + 1 else 1,
+									})
+								end
+							end
+							if #options == 0 then
+								return ui.div({})
+							end
+							return ui.div({
+								w_full = true,
+								px = Settings.inset(),
+								Tabs({
+									value = selected,
+									options = options,
+									look = "pill",
+									size = "sm",
+									label = "Profiles",
+								}),
+							})
+						end, { w_full = true }),
+						ui.presence(function(): string
+							local name = selected:get()
+							if type(name) ~= "string" or name == "" then
+								return ""
+							end
+							return `{name}:{data_rev:get()}`
+						end, function(key: string): Node
+							if key == "" then
+								return EmptyState({ icon = "tuning", title = "Select a profile" })
+							end
+							local d = data:peek()
+							local name = selected:peek()
+							local row = find_row(d, name)
+							if row == nil then
+								return EmptyState({ icon = "tuning", title = "Profile not found" })
+							end
+							return ProfileEditor({
+								row = row,
+								is_active = d ~= nil and name == d.active,
+								busy = busy,
+								err_msg = err_msg,
+								on_save = save,
+								on_apply = function(profile_name: string, edited_row: any)
+									chosen:set(profile_name)
+									apply_profile(profile_name, edited_row, zeron.context("session"))
+								end,
+							})
+						end, { w_full = true }),
+						ui.div({
+							w_full = true,
+							px = Settings.inset(),
+							Text({
+								"Saving writes profiles.json with a backup. Running Pi sessions keep their initial routing; new chats and pinned repositories pick up changes immediately.",
+								style = "caption",
+								tone = "tertiary",
+								wrap = true,
+							}),
+						}),
+					})
+				end, { w_full = true }),
 			}),
 		}),
 	})
-end
+end)
 
 zeron.page({
 	id = "pi-profiles",
 	title = "Pi profiles",
+	icon = "tuning",
 	build = function(_page: any): Node
-		return ProfilesPage()
+		return ProfilesPage({})
 	end,
 })
 
 zeron.place({
-	at = "#composer-toolbar",
-	after = function(): Node
+	at = "hook:chat.composer.toolbar.end",
+	before = function(): Node
 		return ProfileChip({ session = zeron.context("session") })
 	end,
 })

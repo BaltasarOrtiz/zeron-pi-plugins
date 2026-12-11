@@ -5,7 +5,7 @@
   "description": "See the subagents a Pi session is running: agent, status, model, effort, cwd, turns, tokens, elapsed time and the bounded activity thread.",
   "entry": "init.luau",
   "service": "service.luau",
-  "permissions": ["pages.add", "service", "commands", "files.read"],
+  "permissions": ["ui.add", "pages.add", "panel.tabs", "sessions.read", "service", "commands", "files.read"],
   "commands": ["node"],
   "settings_description": "Where Pi keeps its agent data, and how much of it to show.",
   "settings": [

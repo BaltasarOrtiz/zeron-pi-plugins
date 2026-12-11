@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, cpSync, existsSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, cpSync, existsSync, readdirSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -209,6 +209,79 @@ test("tasks.thread returns bounded items and refuses bad ids", () => {
 	const bad = call("tasks.thread", { tasksDir: dir, id: "../escape" });
 	assert.equal(bad.ok, false);
 	assert.equal(bad.reason, "invalid_id");
+});
+
+test("tasks.thread returns bounded items, details, and formats object tool args", () => {
+	const dir = temp();
+	const sample = {
+		task: {
+			id: "obj-1",
+			agent: "gentle-ai-explore",
+			label: "map backend domain",
+			mode: "background",
+			status: "completed",
+			prompt: "Inspect routes and controllers",
+			result: "## Summary\nAll clean.",
+			tokens: 12345,
+			lastStep: "done",
+			createdAt: 1000,
+		},
+		thread: {
+			items: [
+				{ kind: "tool", name: "read", args: { path: "/repo/phpunit.xml" }, output: "<phpunit/>" },
+				{ kind: "text", text: "Done." },
+			],
+		},
+	};
+	writeFileSync(join(dir, "obj-1.json"), JSON.stringify(sample));
+	const listed = call("tasks.list", { tasksDir: dir, now: 2000, staleHours: 12, limit: 10 });
+	assert.equal(listed.ok, true);
+	assert.equal(listed.tasks[0].label, "map backend domain");
+	assert.equal(listed.tasks[0].mode, "background");
+	assert.equal(listed.tasks[0].tokens, 12345);
+	assert.equal("prompt" in listed.tasks[0], false);
+	const detail = call("tasks.thread", { tasksDir: dir, id: "obj-1" });
+	assert.equal(detail.ok, true);
+	assert.equal(detail.label, "map backend domain");
+	assert.equal(detail.prompt, "Inspect routes and controllers");
+	assert.equal(detail.result, "## Summary\nAll clean.");
+	assert.equal(detail.items[0].args, "path: /repo/phpunit.xml");
+});
+
+test("tasks.list fast-parses large files without thread overhead and keeps old active runs", () => {
+	const dir = temp();
+	const hugeThread = { items: Array.from({ length: 120 }, (_, i) => ({ kind: "text", text: `line ${i} ` + "x".repeat(400) })) };
+	const makeTask = (id, status, createdAt, extra = {}) =>
+		JSON.stringify({
+			task: {
+				id,
+				agent: "gentle-ai-explore",
+				label: `task ${id}`,
+				status,
+				prompt: 'contains ,"thread": inside string',
+				createdAt,
+				...extra,
+			},
+			thread: hugeThread,
+		});
+	const oldFile = join(dir, "old-active.json");
+	const midFile = join(dir, "mid-done.json");
+	const newFile = join(dir, "new-done.json");
+	writeFileSync(oldFile, makeTask("old-active", "running", 1000));
+	writeFileSync(midFile, makeTask("mid-done", "completed", 2000));
+	writeFileSync(newFile, makeTask("new-done", "completed", 3000));
+	utimesSync(oldFile, 1000, 1000);
+	utimesSync(midFile, 2000, 2000);
+	utimesSync(newFile, 3000, 3000);
+	const answer = call("tasks.list", { tasksDir: dir, now: 5000, staleHours: 12, limit: 1 });
+	assert.equal(answer.ok, true);
+	assert.equal(answer.active, 1);
+	assert.equal(answer.tasks.length, 1);
+	assert.equal(answer.tasks[0].id, "old-active");
+	assert.equal(answer.tasks[0].label, "task old-active");
+	const full = call("tasks.list", { tasksDir: dir, now: 5000, staleHours: 12, limit: 10 });
+	assert.equal(full.tasks.length, 3);
+	assert.equal(full.tasks[0].id, "old-active");
 });
 
 test("an unknown operation is a typed refusal", () => {
