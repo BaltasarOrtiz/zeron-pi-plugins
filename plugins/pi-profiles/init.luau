@@ -74,6 +74,16 @@ local function model_profile(data: any, model: string): string?
 	return nil
 end
 
+local function why(res: any, fallback: string): string
+	if type(res) == "table" and type(res.error) == "string" and res.error ~= "" then
+		return res.error
+	end
+	if type(res) == "table" and type(res.reason) == "string" then
+		return res.reason
+	end
+	return fallback
+end
+
 local function short_path(path: string): string
 	local tail = string.match(path, "([^/]+/[^/]+)$")
 	return tail or path
@@ -271,7 +281,7 @@ local function ProfilesPage(): Node
 		error:set(nil)
 		service():call("read", args({})):after(function(res: any)
 			if not res or not res.ok then
-				error:set(if res then res.reason else "read failed")
+				error:set(why(res, "read failed"))
 				return
 			end
 			data:set(res)
@@ -379,8 +389,9 @@ local function ProfilesPage(): Node
 		service():call("patch", args({ changes = changes(), backup = backup:get() ~= false })):after(function(res: any)
 			busy:set(false)
 			if not res or not res.ok then
-				error:set(if res then res.reason else "write failed")
-				zeron.toast(`Not saved: {if res then res.reason else "write failed"}`)
+				local told = why(res, "write failed")
+				error:set(told)
+				zeron.toast(`Not saved: {told}`)
 				return
 			end
 			error:set(nil)
