@@ -1,0 +1,42 @@
+{
+  "id": "pi-subagents",
+  "name": "Pi subagents",
+  "version": "0.1.0",
+  "description": "See the subagents a Pi session is running: agent, status, model, effort, cwd, turns, tokens, elapsed time and the bounded activity thread.",
+  "entry": "init.luau",
+  "service": "service.luau",
+  "permissions": ["pages.add", "service", "commands", "files.read"],
+  "commands": ["node"],
+  "settings_description": "Where Pi keeps its agent data, and how much of it to show.",
+  "settings": [
+    {
+      "id": "agent_home",
+      "kind": "text",
+      "section": "Pi",
+      "label": "Pi agent folder",
+      "description": "The folder holding gentle-agents/tasks. Empty uses ~/.pi/agent.",
+      "placeholder": "~/.pi/agent"
+    },
+    {
+      "id": "limit",
+      "kind": "number",
+      "section": "Display",
+      "label": "Tasks to show",
+      "description": "Newest tasks first; active ones always first.",
+      "min": 10,
+      "max": 200,
+      "default": 50
+    },
+    {
+      "id": "stale_hours",
+      "kind": "number",
+      "section": "Display",
+      "label": "Mark a run stale after",
+      "description": "A queued/running task with no activity for this long is marked stale, never hidden.",
+      "min": 1,
+      "max": 168,
+      "unit": "hours",
+      "default": 12
+    }
+  ]
+}
