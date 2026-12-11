@@ -94,12 +94,12 @@ Test runner: `node --test tests/*.test.mjs` for the shared bridge; `node scripts
 | A1 | S9 | inline | done | Repository created; this ledger |
 | A2 | S1, S2, S8 | inline | done | Shared bridge, fixtures, 14 node:test cases — `f5be27d` |
 | A3 | S1, S2, S8 | inline | done | `pi-profiles` service — `816e424` |
-| A4 | S3 | inline | done (runtime pending) | Composer chip + page + settings — `816e424` |
+| A4 | S3 | inline | done (runtime pending) | Composer chip + page + settings; chip follows `chat_model` — `816e424`, `01661e8` |
 | A5 | S4, S8 | inline | done | `pi-subagents` service + watcher — `13a38ff` |
 | A6 | S4 | inline | done (runtime pending) | Sidebar page + thread view — `13a38ff` |
 | A7 | S7 | inline | partial | Manifests/settings/README done; sign/export/install not run (no running Zeron) |
 | A8 | S6, S8 | inline | partial | Static checks and real read-only bridge reads pass; isolated UI install not run |
-| A9 | all | verifier | pending | Close, Risk line |
+| A9 | all | verifier | blocked | Close needs a running Zeron window for the UI, sign/export and install |
 
 ## Log
 
@@ -140,3 +140,6 @@ Commits: `f5be27d` (bridge + tests), `816e424` (`pi-profiles`), `13a38ff` (`pi-s
 - Real read-only bridge run: `profiles.read` returned the 3 real profiles with 12 roles each; `tasks.list` scanned 43 task files, 0 invalid, 0 active, 5 shown.
 - Not run: the UI inside a real Zeron window, sign/export, and install. Those need a running Zeron; the dev repo leaves the installed app untouched.
 - Risk: item 1 (writes the user's `profiles.json`), item 2 (`commands`/Node runs as the user), item 5 (new Node subprocess). The write is explicit, validated, backed up and atomic; the pin is the only repository write.
+
+### L7 — Chip follows the chat (2026-12-11)
+Commit `01661e8`. The composer chip now reads `zeron.chat_model(session.id)` (permission `models.read`) and shows the profile whose orchestrator model matches the chat, falling back to the last chosen profile or the store's active one. The bridge accepts any non-space `provider/model` id (including scoped or nested models), and the static check verifies that each plugin's `zeron.luau` is the current SDK copy.
