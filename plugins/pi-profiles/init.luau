@@ -277,9 +277,12 @@ local function ProfilesPage(): Node
 			end
 			data:set(res)
 			local keep = selected:peek()
+			local preferred = chosen:get()
 			local name = if keep and table.find(res.names, keep)
 				then keep
-				else if res.active ~= "" then res.active else res.names[1]
+				elseif type(preferred) == "string" and table.find(res.names, preferred) then preferred
+				elseif res.active ~= "" then res.active
+				else res.names[1]
 			selected:set(name)
 			local row = find_row(res, name)
 			if row then
@@ -502,7 +505,7 @@ local function ProfilesPage(): Node
 			}),
 			Text({ d.path, style = "caption", tone = "tertiary" }),
 			Text({
-				"Editing writes profiles.json with a backup. Applying a profile from the composer changes this chat's model and writes a pin for new chats in this repository; the running Pi session's subagent routing does not change.",
+				"Editing writes profiles.json with a backup. Pi reads the store when a session starts, so a running chat keeps its binding. Applying a profile from the composer changes this chat's model and writes a pin for new chats in this repository; the running Pi session's subagent routing does not change.",
 				style = "caption",
 				tone = "secondary",
 			}),
