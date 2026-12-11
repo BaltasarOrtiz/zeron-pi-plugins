@@ -11,7 +11,7 @@ local config_home = zeron.setting("config_home")
 local agent_home = zeron.setting("agent_home")
 local pin_mode = zeron.setting("pin_mode")
 local backup = zeron.setting("backup")
-local rev = ui.shared("pi-profiles.rev", 0)
+local rev = zeron.store("pi-profiles.rev", 0)
 local chosen = zeron.store("pi-profiles.chosen", "")
 
 local THINKING = {
