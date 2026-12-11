@@ -209,12 +209,11 @@ local function ProfileChip(props: { session: any? }): Node
 				end
 				failed:set(false)
 				data:set(res)
-				local current = chosen:get()
-				if type(current) ~= "string" or not table.find(res.names, current) then
-					current = if res.active ~= "" then res.active else res.names[1]
-				end
+				local preferred = chosen:get()
+				local has_preferred = type(preferred) == "string" and table.find(res.names, preferred)
+				local current = if has_preferred then preferred elseif res.active ~= "" then res.active else res.names[1]
 				value:set(current)
-				if props.session then
+				if props.session and not has_preferred then
 					zeron.chat_model(props.session.id):after(function(model: any)
 						local matched = model_profile(res, if model then model.model or "" else "")
 						if matched then
