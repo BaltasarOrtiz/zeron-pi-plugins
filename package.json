@@ -2,7 +2,7 @@
   "name": "zeron-pi-plugins",
   "private": true,
   "version": "0.1.0",
-  "description": "Pure Zeron plugins for Pi profiles and Pi subagents.",
+  "description": "Pure Luau Zeron plugins for the Pi and gentle-pi ecosystem.",
   "scripts": {
     "build": "node scripts/build.mjs",
     "check": "node scripts/check.mjs",

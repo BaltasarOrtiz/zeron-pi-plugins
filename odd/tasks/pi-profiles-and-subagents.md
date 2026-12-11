@@ -52,8 +52,8 @@ Test runner: `node --test tests/*.test.mjs` for the shared bridge; `node scripts
 ### S8 — Generalized, comprehensive approach
 **Requirement (verbatim):** "son plugins personalizados. Pero que deben respetar ese enfoque abarcativo generalizado."
 **Scope:** configurable Pi agent/config/tasks paths; any profile/role/task shape the documented store supports; no hardcoded user name, repo, profile, model or role; cross-platform Node bridge; graceful empty/error states; bounded data.
-**Acceptance:** fixture-driven tests pass with different names/roles/paths; missing files produce typed errors; no path contains `/home/baltasar` in the code.
-**Check:** `grep -R "/home/baltasar"` in `plugins/` and `shared/`; tests.
+**Acceptance:** fixture-driven tests pass with different names/roles/paths; missing files produce typed errors; no path contains a hardcoded user home (`/home/<user>/` or `/Users/<user>/`) in the code.
+**Check:** `node scripts/check.mjs` (scans `plugins/` and `shared/`); tests.
 
 ### S9 — Separate repository
 **Requirement (verbatim):** "esto va a ser un repositorio que te va a servir como análisis ... vamos a hacer después seguramente otra carpeta donde vas a estar trabajando realmente."
