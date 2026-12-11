@@ -1,0 +1,51 @@
+{
+  "id": "pi-profiles",
+  "name": "Pi profiles",
+  "version": "0.1.0",
+  "description": "Choose and edit gentle-pi agent profiles from Zeron: the chat model follows, new chats inherit it, and the repository gets a profile pin for its subagents.",
+  "entry": "init.luau",
+  "service": "service.luau",
+  "permissions": ["ui.add", "pages.add", "service", "commands", "files.read", "sessions.read", "models.set"],
+  "commands": ["node"],
+  "settings_description": "Where Pi keeps its profiles, and how a chosen profile is applied.",
+  "settings": [
+    {
+      "id": "config_home",
+      "kind": "text",
+      "section": "Pi",
+      "label": "Pi config folder",
+      "description": "The folder holding profiles.json. Empty uses ~/.pi/gentle-ai.",
+      "placeholder": "~/.pi/gentle-ai"
+    },
+    {
+      "id": "agent_home",
+      "kind": "text",
+      "section": "Pi",
+      "label": "Pi agent folder",
+      "description": "The folder holding zeron-sessions and gentle-agents. Empty uses ~/.pi/agent.",
+      "placeholder": "~/.pi/agent"
+    },
+    {
+      "id": "pin_mode",
+      "kind": "choice",
+      "style": "segmented",
+      "section": "Applying a profile",
+      "label": "Repository pin",
+      "description": "Where the profile is pinned for a repository's subagent routing.",
+      "options": [
+        { "value": "local", "label": "Local", "description": "Inside the clone's .git, shared by its worktrees and invisible to git." },
+        { "value": "repo", "label": "In the repo", "description": "A tracked .pi/gentle-ai/profile.json, for a team." },
+        { "value": "off", "label": "No pin", "description": "Change the chat and new-chat model only." }
+      ],
+      "default": "local"
+    },
+    {
+      "id": "backup",
+      "kind": "switch",
+      "section": "Applying a profile",
+      "label": "Back up profiles.json",
+      "description": "Keep the previous file as profiles.json.bak before each write.",
+      "default": true
+    }
+  ]
+}
