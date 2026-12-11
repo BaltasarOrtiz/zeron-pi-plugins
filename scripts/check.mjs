@@ -92,6 +92,16 @@ for (const id of PLUGINS) {
 	for (const file of ["init.luau", "service.luau", "zeron.luau"]) {
 		if (!existsSync(join(folder, file))) fail(`${id}: missing ${file}`);
 	}
+	if (typeof manifest.icon === "string" && manifest.icon !== "") {
+		const iconPath = join(folder, manifest.icon);
+		if (!manifest.icon.endsWith(".svg")) fail(`${id}: icon must be an .svg file`);
+		else if (!existsSync(iconPath)) fail(`${id}: missing icon ${manifest.icon}`);
+		else {
+			const iconText = readFileSync(iconPath, "utf8");
+			if (Buffer.byteLength(iconText, "utf8") > 32 * 1024) fail(`${id}: icon exceeds 32 KB`);
+			if (!iconText.trimStart().startsWith("<svg")) fail(`${id}: icon must start with <svg`);
+		}
+	}
 	const permissions = new Set(Array.isArray(manifest.permissions) ? manifest.permissions : []);
 	if (permissions.size === 0) fail(`${id}: missing permissions`);
 	if (!permissions.has("service")) fail(`${id}: the service permission is required`);

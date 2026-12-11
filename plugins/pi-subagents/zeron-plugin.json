@@ -2,6 +2,7 @@
   "id": "pi-subagents",
   "name": "Pi subagents",
   "version": "0.1.0",
+  "icon": "icon.svg",
   "description": "See the subagents a Pi session is running: agent, status, model, effort, cwd, turns, tokens, elapsed time and the bounded activity thread.",
   "entry": "init.luau",
   "service": "service.luau",

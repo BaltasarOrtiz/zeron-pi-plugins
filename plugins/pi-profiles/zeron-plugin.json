@@ -2,6 +2,7 @@
   "id": "pi-profiles",
   "name": "Pi profiles",
   "version": "0.1.0",
+  "icon": "icon.svg",
   "description": "Choose and edit gentle-pi agent profiles from Zeron: the chat model follows, new chats inherit it, and the repository gets a profile pin for its subagents.",
   "entry": "init.luau",
   "service": "service.luau",

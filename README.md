@@ -81,8 +81,8 @@ Details on why each permission is needed are documented in [`docs/plugins/pi-pro
 
 ```text
 plugins/
-  pi-profiles/        Standalone Zeron plugin (manifest, init.luau, service.luau, zeron.luau)
-  pi-subagents/       Standalone Zeron plugin (manifest, init.luau, service.luau, zeron.luau)
+  pi-profiles/        Standalone Zeron plugin (manifest, icon.svg, init.luau, service.luau, zeron.luau)
+  pi-subagents/       Standalone Zeron plugin (manifest, icon.svg, init.luau, service.luau, zeron.luau)
 shared/
   bridge.js           Shared Node.js bridge embedded into each plugin's service.luau
 scripts/
