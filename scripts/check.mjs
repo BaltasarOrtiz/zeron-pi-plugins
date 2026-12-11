@@ -112,6 +112,7 @@ for (const id of PLUGINS) {
 	if (init.includes("zeron.page") && !permissions.has("pages.add")) fail(`${id}: zeron.page needs pages.add`);
 	if ((init.includes("zeron.tab") || init.includes("open_tab")) && !permissions.has("panel.tabs")) fail(`${id}: tabs need panel.tabs`);
 	if ((init.includes("zeron.set_model") || init.includes("zeron.set_default_model")) && !permissions.has("models.set")) fail(`${id}: model writes need models.set`);
+	if (init.includes("zeron.chat_model") && !permissions.has("models.read")) fail(`${id}: chat_model needs models.read`);
 	if (init.includes("zeron.service") && !permissions.has("service")) fail(`${id}: service calls need service`);
 	if (service.includes("zeron.run") && !permissions.has("commands")) fail(`${id}: zeron.run needs commands`);
 	if (service.includes("zeron.watch") && !permissions.has("files.read")) fail(`${id}: zeron.watch needs files.read`);
@@ -141,6 +142,17 @@ try {
 	execFileSync(process.execPath, ["--check", join(ROOT, "shared", "bridge.js")], { stdio: "pipe" });
 } catch {
 	fail("shared/bridge.js has a syntax error");
+}
+
+const sdk = join(ZERON, "apps", "zgx", "plugins-sdk", "zeron.luau");
+if (existsSync(sdk)) {
+	const expected = readFileSync(sdk, "utf8");
+	for (const id of PLUGINS) {
+		const copy = join(ROOT, "plugins", id, "zeron.luau");
+		if (!existsSync(copy) || readFileSync(copy, "utf8") !== expected) {
+			fail(`${id}: zeron.luau is not the current SDK copy`);
+		}
+	}
 }
 
 const offenders = [];

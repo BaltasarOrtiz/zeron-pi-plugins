@@ -61,6 +61,19 @@ local function model_value(id: string): string?
 	return "pi/" .. id
 end
 
+local function model_profile(data: any, model: string): string?
+	local id = model
+	if string.sub(id, 1, 3) == "pi/" then
+		id = string.sub(id, 4)
+	end
+	for _, row in data.rows do
+		if row.orchestrator.model == id then
+			return row.name
+		end
+	end
+	return nil
+end
+
 local function short_path(path: string): string
 	local tail = string.match(path, "([^/]+/[^/]+)$")
 	return tail or path
@@ -201,6 +214,14 @@ local function ProfileChip(props: { session: any? }): Node
 					current = if res.active ~= "" then res.active else res.names[1]
 				end
 				value:set(current)
+				if props.session then
+					zeron.chat_model(props.session.id):after(function(model: any)
+						local matched = model_profile(res, if model then model.model or "" else "")
+						if matched then
+							value:set(matched)
+						end
+					end, function() end)
+				end
 			end, function()
 				failed:set(true)
 			end)
@@ -486,7 +507,13 @@ local function ProfilesPage(): Node
 				tone = "secondary",
 			}),
 			ui.row({ flex_wrap = true, gap = "$space.2", table.unpack(chips) }),
-			Settings.Group(table.unpack(group)),
+			ui.each({ now }, function(_item: any): Node
+				return Settings.Group(table.unpack(group))
+			end, {
+				key = function(item: any): string
+					return item.name
+				end,
+			}),
 			ui.row({
 				gap = "$space.2",
 				items = "center",

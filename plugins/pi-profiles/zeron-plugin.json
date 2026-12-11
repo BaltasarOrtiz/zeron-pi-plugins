@@ -5,7 +5,7 @@
   "description": "Choose and edit gentle-pi agent profiles from Zeron: the chat model follows, new chats inherit it, and the repository gets a profile pin for its subagents.",
   "entry": "init.luau",
   "service": "service.luau",
-  "permissions": ["ui.add", "pages.add", "service", "commands", "files.read", "sessions.read", "models.set"],
+  "permissions": ["ui.add", "pages.add", "service", "commands", "files.read", "sessions.read", "models.read", "models.set"],
   "commands": ["node"],
   "settings_description": "Where Pi keeps its profiles, and how a chosen profile is applied.",
   "settings": [

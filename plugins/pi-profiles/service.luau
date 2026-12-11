@@ -17,7 +17,7 @@ const PIN_KIND = "gentle-pi.agent_model_profile_pin";
 const PIN_VERSION = 1;
 const THINKING = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const ACTIVE = new Set(["queued", "running", "waiting"]);
-const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[^\s]{1,240}$/;
+const MODEL_RE = /^[^\s/]+\/[^\s]{1,240}$/;
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
