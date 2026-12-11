@@ -72,3 +72,4 @@ scripts/                build and static checks
 - Applying a profile cannot change the routing of the **running** Pi session; it updates the chat's orchestrator model and writes a pin for **new** chats in that repository. Existing Pi subagents keep their frozen routing.
 - Subagent data comes from `gentle-pi`'s task history, written at launch and finish. No live step/tool progress, no cancel, no live thread.
 - Editing profiles is a direct, validated write to `profiles.json` with a backup. It does not reimplement `gentle-pi`'s global "Make default" (routing files, agent frontmatter, rollback).
+- Applying a profile does not change Pi's global default routing or `settings.json`. The orchestrator is applied through Zeron's `set_model` / `set_default_model`; the repo pin covers the profile's role routing for new Pi sessions in that repository.

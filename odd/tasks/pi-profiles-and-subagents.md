@@ -149,3 +149,6 @@ Commit `a0b0473`. The profile page opens on the last chosen profile when it stil
 
 ### L9 — Chip stability (2026-12-11)
 Commits `01749ec`, `7c48e81`. Each profile chip captures its own profile name. The chip keeps the user's chosen profile and only falls back to `chat_model` when no profile has been chosen, so applying a profile is not immediately overwritten by the old chat model.
+
+### L10 — Error detail and scope note (2026-12-11)
+Commit `fe12943`. A failed profile read/write now shows the bridge's detailed reason (`invalid_change`, the offending model, etc.) instead of only the reason code. The README states the scope: the plugin does not change Pi's global default routing or `settings.json`; the orchestrator goes through Zeron's model API and the repo pin covers role routing for new Pi sessions.
