@@ -16,10 +16,32 @@ local skeleton = require("@ds/skeleton")
 
 local config_home = zeron.setting("config_home")
 local agent_home = zeron.setting("agent_home")
+local composer_picker = zeron.setting("composer_picker")
 local pin_mode = zeron.setting("pin_mode")
 local backup = zeron.setting("backup")
 local rev = ui.state("pi-profiles.rev", 0)
 local chosen = zeron.store("pi-profiles.chosen", "")
+local chat_models = ui.state("pi-profiles.chat_models", {} :: { [string]: { provider: string?, model: string? } })
+
+local function cache_chat_model(id: string, provider: string?, model: string?)
+	local prev = chat_models:peek()
+	local existing = prev[id]
+	if existing and existing.provider == provider and existing.model == model then
+		return
+	end
+	local next_map = table.clone(prev)
+	next_map[id] = { provider = provider, model = model }
+	chat_models:set(next_map)
+end
+
+zeron.on("model.changed", function(e: any)
+	if type(e) ~= "table" or type(e.chat) ~= "string" or e.chat == "" then
+		return
+	end
+	local provider = if type(e.provider) == "string" then e.provider else nil
+	local model = if type(e.model) == "string" then e.model else nil
+	cache_chat_model(e.chat, provider, model)
+end)
 
 local THINKING = {
 	{ value = "", label = "Inherit" },
@@ -121,11 +143,6 @@ local function why_err(err: any): string
 	return zeron.reason(err)
 end
 
-local function short_path(path: string): string
-	local tail = string.match(path, "([^/]+/[^/]+)$")
-	return tail or path
-end
-
 local function row_summary(row: any): string
 	local model = short_model(if row.orchestrator then row.orchestrator.model else nil)
 	local thinking = trim(if row.orchestrator then row.orchestrator.thinking else nil)
@@ -137,9 +154,12 @@ local function row_summary(row: any): string
 	return table.concat(parts, " · ")
 end
 
--- Apply the profile's orchestrator to the chat and to new chats, and pin the
--- repository for new subagents. A pure plugin cannot change a running Pi
--- session's routing, so the message says exactly what changed.
+-- Apply a profile:
+--   * Inside a Pi chat (`session ~= nil`): updates this chat's orchestrator model
+--     and optionally writes a repository pin for new subagents — without overwriting
+--     the user's New Chat default harness.
+--   * For New Chat (`session == nil`): sets Pi + this profile's orchestrator as the
+--     New Chat default model.
 local function apply_profile(name: string, row: any, session: any?)
 	local model = model_value(row.orchestrator.model)
 	if model == nil then
@@ -151,6 +171,7 @@ local function apply_profile(name: string, row: any, session: any?)
 	local pending = 0
 	local failed = false
 	local done = false
+	local pinned_mode: string? = nil
 
 	local function finish()
 		pending -= 1
@@ -161,9 +182,13 @@ local function apply_profile(name: string, row: any, session: any?)
 		if failed then
 			zeron.toast(`Profile {name} was not fully applied; see the messages above.`)
 		elseif session then
-			zeron.toast(`Profile {name}: this chat's model changed; new chats use it.`)
+			if pinned_mode then
+				zeron.toast(`Profile {name}: chat model updated and repo pinned ({pinned_mode}).`)
+			else
+				zeron.toast(`Profile {name}: this chat's model updated.`)
+			end
 		else
-			zeron.toast(`Profile {name}: new chats use it.`)
+			zeron.toast(`Profile {name}: new chats now use Pi with this profile.`)
 		end
 	end
 
@@ -180,82 +205,200 @@ local function apply_profile(name: string, row: any, session: any?)
 		end
 	end
 
-	local next_default = step()
-	zeron.set_default_model({ harness = "pi", model = model, effort = effort }):after(function()
-		next_default(true)
-	end, function(err: any)
+	if not session then
+		local next_default = step()
+		zeron.set_default_model({ harness = "pi", model = model, effort = effort }):after(function()
+			next_default(true)
+		end, function(err: any)
+			local reason = zeron.reason(err)
+			if reason == "already" then
+				next_default(true)
+			else
+				next_default(false, `New-chat model not changed: {why_err(err)}`)
+			end
+		end)
+		return
+	end
+
+	local next_chat = step()
+	local function handle_chat_err(err: any)
 		local reason = zeron.reason(err)
 		if reason == "already" then
-			next_default(true)
+			next_chat(true)
 		else
-			next_default(false, `New-chat model not changed: {why_err(err)}`)
+			next_chat(false, `Chat model not changed: {why_err(err)}`)
 		end
-	end)
+	end
 
-	if session then
-		local next_chat = step()
-		local function handle_chat_err(err: any)
+	if thinking == "off" then
+		zeron.set_model({ chat = session.id, model = model, options = { pi_thinking = "off" } }):after(function()
+			next_chat(true)
+		end, function(err: any)
 			local reason = zeron.reason(err)
 			if reason == "already" then
 				next_chat(true)
+			elseif reason == "not_found" then
+				zeron.set_model({ chat = session.id, model = model }):after(function()
+					next_chat(true)
+				end, handle_chat_err)
 			else
 				next_chat(false, `Chat model not changed: {why_err(err)}`)
 			end
-		end
+		end)
+	else
+		zeron.set_model({ chat = session.id, model = model, effort = effort }):after(function()
+			next_chat(true)
+		end, handle_chat_err)
+	end
 
-		if thinking == "off" then
-			zeron.set_model({ chat = session.id, model = model, options = { pi_thinking = "off" } }):after(function()
-				next_chat(true)
-			end, function(err: any)
-				local reason = zeron.reason(err)
-				if reason == "already" then
-					next_chat(true)
-				elseif reason == "not_found" then
-					zeron.set_model({ chat = session.id, model = model }):after(function()
-						next_chat(true)
-					end, handle_chat_err)
-				else
-					next_chat(false, `Chat model not changed: {why_err(err)}`)
-				end
-			end)
-		else
-			zeron.set_model({ chat = session.id, model = model, effort = effort }):after(function()
-				next_chat(true)
-			end, handle_chat_err)
-		end
-
-		local mode = pin_mode:peek()
-		if session.cwd and mode ~= "off" then
-			local next_pin = step()
-			service():call("pin", args({ cwd = session.cwd, profile = name, mode = mode })):after(function(res: any)
-				if res and res.ok then
-					next_pin(true)
-				else
-					next_pin(false, `Pin not written: {why(res, "failed")}`)
-				end
-			end, function(err: any)
-				next_pin(false, `Pin not written: {why_err(err)}`)
-			end)
-		end
+	local mode = pin_mode:peek()
+	if session.cwd and mode ~= "off" then
+		pinned_mode = mode
+		local next_pin = step()
+		service():call("pin", args({ cwd = session.cwd, profile = name, mode = mode })):after(function(res: any)
+			if res and res.ok then
+				rev:set(rev:peek() + 1)
+				next_pin(true)
+			else
+				next_pin(false, `Pin not written: {why(res, "failed")}`)
+			end
+		end, function(err: any)
+			next_pin(false, `Pin not written: {why_err(err)}`)
+		end)
 	end
 end
 
 -- Inline borderless chip inside #composer-toolbar (right beside the native
 -- ModelPicker), using Zeron's exact Dropdown `tone = "chip"` and popover look.
+-- Only renders on Pi chats (and optionally on New Chat when opted in via settings)
+-- so Codex / Claude / OpenCode composers stay clean and spawn zero Node processes.
 local ProfileChip = ui.component(function(props: { session: any? }): Node
+	local session = props.session
+	local in_chat = session ~= nil
+	local session_id = if session then session.id else nil
+	local session_cwd = if session then session.cwd else nil
+
 	local data = ui.use_state(nil :: any)
 	local value = ui.use_state(nil :: string?)
 	local failed = ui.use_state(false)
+	local chat_info = ui.use_state(if session_id then chat_models:peek()[session_id] else nil :: any)
+	local alive = true
 	local req = 0
+	local probe_req = 0
+
+	pcall(ui.on_cleanup, function()
+		alive = false
+	end)
+
+	local function is_visible(): boolean
+		if in_chat then
+			local info = chat_info:get()
+			return type(info) == "table" and info.provider == "pi"
+		end
+		return composer_picker:get() == "always"
+	end
+
+	local function resolve_value(res: any, info: any?): string?
+		if type(res) ~= "table" or type(res.names) ~= "table" then
+			return nil
+		end
+		local pinned = if res.pin and res.pin.winner then res.pin.winner.profile else nil
+		local has_pinned = type(pinned) == "string" and table.find(res.names, pinned) ~= nil
+		local preferred = chosen:peek()
+		local has_preferred = type(preferred) == "string" and table.find(res.names, preferred) ~= nil
+
+		if in_chat and type(info) == "table" and type(info.model) == "string" and info.model ~= "" then
+			local id = model_value(info.model)
+			if id ~= nil then
+				if has_pinned then
+					local prow = find_row(res, pinned)
+					if prow and model_value(prow.orchestrator.model) == id then
+						return pinned
+					end
+				end
+				if has_preferred then
+					local crow = find_row(res, preferred)
+					if crow and model_value(crow.orchestrator.model) == id then
+						return preferred
+					end
+				end
+				local matched = model_profile(res, id)
+				if matched then
+					return matched
+				end
+			end
+		end
+
+		if has_pinned then
+			return pinned
+		elseif has_preferred then
+			return preferred
+		elseif type(res.active) == "string" and res.active ~= "" then
+			return res.active
+		end
+		return res.names[1]
+	end
+
+	if in_chat and session_id then
+		local function apply_chat_info(entry: { provider: string?, model: string? })
+			local cur = chat_info:peek()
+			if cur ~= nil and cur.provider == entry.provider and cur.model == entry.model then
+				return
+			end
+			chat_info:set(entry)
+			local d = data:peek()
+			if entry.provider == "pi" and d ~= nil then
+				local matched = resolve_value(d, entry)
+				if matched then
+					value:set(matched)
+				end
+			end
+		end
+
+		ui.effect(function()
+			local entry = chat_models:get()[session_id]
+			if entry ~= nil then
+				apply_chat_info(entry)
+			end
+		end)
+
+		local function probe(attempt: number)
+			if not alive then
+				return
+			end
+			probe_req += 1
+			local mine = probe_req
+			zeron.chat_model(session_id):after(function(model: any)
+				if not alive or mine ~= probe_req or type(model) ~= "table" then
+					return
+				end
+				local entry = {
+					provider = if type(model.provider) == "string" then model.provider else nil,
+					model = if type(model.model) == "string" then model.model else nil,
+				}
+				cache_chat_model(session_id, entry.provider, entry.model)
+				apply_chat_info(entry)
+			end, function(err: any)
+				if not alive or mine ~= probe_req then
+					return
+				end
+				if attempt < 2 and zeron.reason(err) == "not_found" then
+					ui.after(600, function()
+						probe(attempt + 1)
+					end)
+				end
+			end)
+		end
+		probe(0)
+	end
 
 	local function load()
-		local _ = rev:get()
 		req += 1
 		local mine = req
 		service()
-			:call("read", args({ cwd = if props.session then props.session.cwd else nil }))
+			:call("read", args({ cwd = session_cwd }))
 			:after(function(res: any)
-				if mine ~= req then
+				if not alive or mine ~= req then
 					return
 				end
 				if not res or not res.ok then
@@ -264,36 +407,31 @@ local ProfileChip = ui.component(function(props: { session: any? }): Node
 				end
 				failed:set(false)
 				data:set(res)
-				local preferred = chosen:peek()
-				local has_preferred = type(preferred) == "string" and table.find(res.names, preferred) ~= nil
-				local pinned = if res.pin and res.pin.winner then res.pin.winner.profile else nil
-				local has_pinned = type(pinned) == "string" and table.find(res.names, pinned) ~= nil
-				local current = if has_preferred
-					then preferred
-					elseif has_pinned then pinned
-					elseif res.active ~= "" then res.active
-					else res.names[1]
-				value:set(current)
-				if props.session and not has_preferred and not has_pinned then
-					zeron.chat_model(props.session.id):after(function(model: any)
-						if mine ~= req then
-							return
-						end
-						local matched = model_profile(res, if model then model.model or "" else "")
-						if matched then
-							value:set(matched)
-						end
-					end, function() end)
-				end
+				value:set(resolve_value(res, chat_info:peek()))
 			end, function()
-				if mine ~= req then
+				if not alive or mine ~= req then
 					return
 				end
 				failed:set(true)
 			end)
 	end
 
-	ui.effect(load)
+	local loaded_key = ""
+	ui.effect(function()
+		local r = rev:get()
+		local c = config_home:get() or ""
+		local a = agent_home:get() or ""
+		local show = is_visible()
+		if not show then
+			return
+		end
+		local key = `{r}:{c}:{a}`
+		if data:peek() ~= nil and not failed:peek() and loaded_key == key then
+			return
+		end
+		loaded_key = key
+		load()
+	end)
 
 	local function pinned_name(): string?
 		local d = data:get()
@@ -325,12 +463,13 @@ local ProfileChip = ui.component(function(props: { session: any? }): Node
 		return out
 	end
 
-	local in_chat = props.session ~= nil
-
-	return ui.row({
+	return ui.show(is_visible, ui.row({
 		shrink = 0,
 		items = "center",
 		ui.presence(function(): string
+			if not is_visible() then
+				return "hidden"
+			end
 			if failed:get() then
 				return "failed"
 			end
@@ -340,7 +479,9 @@ local ProfileChip = ui.component(function(props: { session: any? }): Node
 			end
 			return "picker"
 		end, function(mode: string): Node
-			if mode == "failed" then
+			if mode == "hidden" then
+				return ui.div({})
+			elseif mode == "failed" then
 				return ui.button({
 					h = 24,
 					px = "$zeron.space.tight",
@@ -394,7 +535,7 @@ local ProfileChip = ui.component(function(props: { session: any? }): Node
 					local row = find_row(d, name)
 					if row then
 						chosen:set(name)
-						apply_profile(name, row, props.session)
+						apply_profile(name, row, session)
 					end
 				end,
 				extra_when = function(): boolean
@@ -420,17 +561,31 @@ local ProfileChip = ui.component(function(props: { session: any? }): Node
 							grow = 1,
 							min_w = 0,
 						}),
-						Badge.Badge({
-							function(): string
-								local m = pin_mode:get()
-								return if m == "off" or not m then "no pin" else `pin: {m}`
-							end,
-							size = "sm",
-							tone = "neutral",
-						}),
+						if in_chat
+							then Badge.Badge({
+								function(): string
+									local m = pin_mode:get()
+									return if m == "off" or not m then "no pin" else `pin: {m}`
+								end,
+								size = "sm",
+								tone = "neutral",
+							})
+							else Badge.Badge({
+								"new chat",
+								size = "sm",
+								tone = "neutral",
+							}),
 					}),
 					Text({
-						"Changes this chat's model and pins subagent routing for new chats.",
+						if in_chat
+							then function(): string
+								local m = pin_mode:get()
+								if m == "off" or not m or not session_cwd then
+									return "Updates this Pi chat's model without changing your New Chat harness."
+								end
+								return "Updates this Pi chat's model and pins subagent routing for this repo."
+							end
+							else "Switches New Chat to Pi and applies this profile's orchestrator model.",
 						style = "label",
 						tone = "tertiary",
 						wrap = true,
@@ -438,7 +593,7 @@ local ProfileChip = ui.component(function(props: { session: any? }): Node
 				}),
 			})
 		end),
-	})
+	}))
 end)
 
 local ProfileEditor = ui.component(function(props: {
@@ -695,15 +850,11 @@ local ProfilesPage = ui.component(function(_props: { [string]: any }): Node
 							function(): string
 								local d = data:get()
 								local mode_now = pin_mode:get()
-								local here = zeron.context("session")
 								local parts = {}
 								if d and type(d.path) == "string" and d.path ~= "" then
 									table.insert(parts, d.path)
 								end
 								table.insert(parts, `pin: {if mode_now == "off" or not mode_now then "off" else mode_now}`)
-								if here and here.cwd then
-									table.insert(parts, short_path(here.cwd))
-								end
 								return table.concat(parts, " · ")
 							end,
 							style = "caption",
@@ -811,7 +962,7 @@ local ProfilesPage = ui.component(function(_props: { [string]: any }): Node
 								on_save = save,
 								on_apply = function(profile_name: string, edited_row: any)
 									chosen:set(profile_name)
-									apply_profile(profile_name, edited_row, zeron.context("session"))
+									apply_profile(profile_name, edited_row, nil)
 								end,
 							})
 						end, { w_full = true }),

@@ -27,6 +27,19 @@
       "placeholder": "~/.pi/agent"
     },
     {
+      "id": "composer_picker",
+      "kind": "choice",
+      "style": "segmented",
+      "section": "Composer",
+      "label": "Profile chip in composer",
+      "description": "Zeron only exposes a chat's harness once the chat exists, so on New Chat the chip is hidden by default to avoid showing next to Codex or Claude.",
+      "options": [
+        { "value": "pi_chats", "label": "Pi chats only", "description": "Show only inside Pi chats; hide on Codex, Claude, OpenCode, and New Chat." },
+        { "value": "always", "label": "Pi & new chats", "description": "Show in Pi chats and on New Chat (picking a profile switches New Chat to Pi)." }
+      ],
+      "default": "pi_chats"
+    },
+    {
       "id": "pin_mode",
       "kind": "choice",
       "style": "segmented",

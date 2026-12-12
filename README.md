@@ -16,9 +16,9 @@ A collection of **pure Luau plugins for [Zeron](https://zeron.sh)** extending it
 ### At a glance
 
 - **Pi profiles (`pi-profiles`)**
-  - Places a borderless `Dropdown` chip inline on Zeron's composer toolbar right next to the native model picker — matching Zeron's typography, hover states, and floating popover.
-  - Applying a profile updates the active chat's Pi model (`models.set`), updates Pi's default model for new chats, and optionally pins the repository (`local` inside `.git/gentle-ai/profile-pin.json`, `repo` in `.pi/gentle-ai/profile.json`, or `off`).
-  - Provides a dedicated **Pi profiles** sidebar page to edit orchestrator and subagent role models/thinking levels with validation, atomic writes, and `.bak` backups.
+  - Places a harness-aware borderless `Dropdown` chip inline on Zeron's composer toolbar right next to the native model picker — automatically showing inside Pi chats and staying hidden on Codex, Claude, OpenCode, and New Chat (configurable in Settings).
+  - Applying a profile in a Pi chat updates that chat's Pi model (`models.set`) and optionally pins the repository (`local` inside `.git/gentle-ai/profile-pin.json`, `repo` in `.pi/gentle-ai/profile.json`, or `off`) without hijacking your New Chat harness.
+  - Provides a dedicated **Pi profiles** sidebar page to edit orchestrator and subagent role models/thinking levels (with validation, atomic writes, `.bak` backups, and an *Apply to new chats* action).
 
 - **Pi subagents (`pi-subagents`)**
   - Displays a live animated status pill in the chat title bar **only while subagents are running**; clicking it opens the subagents inspector directly in the chat's side panel.

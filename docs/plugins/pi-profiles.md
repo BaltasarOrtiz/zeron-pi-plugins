@@ -15,11 +15,19 @@ In `gentle-pi`, a profile defines both the **orchestrator** model/thinking level
 
 ## How it works when you choose a profile
 
-Selecting a profile from the composer chip performs three actions:
+- **Inside an existing Pi chat** (inline composer chip):
+  1. **Current chat:** calls `zeron.set_model` with the profile's orchestrator `provider/modelId` and thinking level (handling `off` via `options = { pi_thinking = "off" }` with automatic fallback), without overwriting your New Chat harness.
+  2. **Repository pin (optional, on by default):** writes a `gentle-pi` profile pin (`kind: "gentle-pi.agent_model_profile_pin"`) for the current git repository so **new** Pi sessions in that repo pick up the profile's subagent role routing.
+- **For new chats** (**Pi profiles → Apply to new chats**, or the New Chat chip if enabled in settings):
+  - Calls `zeron.set_default_model` (`harness = "pi"`) so the next new chat starts with Pi and that profile's orchestrator model and thinking level.
 
-1. **Current chat:** calls `zeron.set_model` with the profile's orchestrator `provider/modelId` and thinking level (handling `off` via `options = { pi_thinking = "off" }` with automatic fallback).
-2. **New Pi chats:** calls `zeron.set_default_model` (`harness = "pi"`) so subsequent chats start with the same orchestrator.
-3. **Repository pin (optional, on by default):** writes a `gentle-pi` profile pin (`kind: "gentle-pi.agent_model_profile_pin"`) for the current git repository so **new** Pi sessions in that repo pick up the profile's subagent role routing.
+## Harness-aware composer visibility
+
+The inline composer chip automatically inspects the open chat's harness via `zeron.chat_model(chat)` and `zeron.on("model.changed", ...)`:
+
+- **Pi chats (`provider == "pi"`):** the chip appears beside Zeron's native model picker and stays synced with the chat's active model and repository pin.
+- **Non-Pi chats (`codex`, `claude-code`, `opencode`, …):** the chip stays completely hidden and spawns **zero** Node bridge processes.
+- **New Chat (`#chat-home`):** hidden by default (`composer_picker = "pi_chats"`) because Zeron's plugin sandbox does not expose the unsent New Chat model picker's selected harness — keeping New Chat clean when you pick Codex or Claude. You can switch New Chat to any Pi profile via **Pi profiles → Apply to new chats**, or opt into showing the chip on New Chat in **Settings → Plugins → Pi profiles → Profile chip in composer**.
 
 ## UI surfaces
 
@@ -39,6 +47,7 @@ Configured under **Settings → Plugins → Pi profiles**:
 |---|---|---|
 | `config_home` | `~/.pi/gentle-ai` | Folder holding `profiles.json`. |
 | `agent_home` | `~/.pi/agent` | Folder holding Pi agent data. |
+| `composer_picker` | `pi_chats` | Where the inline composer chip appears: `pi_chats` (only inside Pi chats; hidden on Codex/Claude/OpenCode and New Chat) or `always` (Pi chats and New Chat). |
 | `pin_mode` | `local` | Where repository pins are written: `local` (`<git-common-dir>/gentle-ai/profile-pin.json`, untracked & shared across worktrees), `repo` (`.pi/gentle-ai/profile.json`, tracked for teams), or `off` (change chat/default model only). |
 | `backup` | `true` | Copy existing `profiles.json` to `profiles.json.bak` before writing changes. |
 
@@ -57,11 +66,12 @@ Configured under **Settings → Plugins → Pi profiles**:
 
 ## Performance & side effects
 
-- **0% idle overhead:** no timers, no polling, no filesystem watchers. Invokes the Node bridge (~20 ms) only when mounting on a chat, opening the page, saving edits, or applying a profile.
+- **0% idle overhead:** no timers, no polling, no filesystem watchers. Non-Pi chats and New Chat (under the default `pi_chats` mode) spawn **zero** Node processes. The bridge (~20 ms) runs only when opening a Pi chat, opening the **Pi profiles** page, saving edits, or writing a repo pin.
 - Stores the last manually selected profile name in Zeron's plugin store (`pi-profiles.chosen`).
 
 ## Known limitations
 
 - **Running Pi sessions keep their initial subagent routing:** a pure plugin cannot mutate an already-running Pi process's internal role map; applying a profile updates the open chat's orchestrator model and pins role routing for **new** chats in that repo.
+- **New Chat harness detection:** Zeron 0.3.30 keeps the unsent New Chat model picker state private to its composer (`chat_new_defaults`), so a pure plugin cannot inspect whether Codex, Claude, or Pi is currently selected before the first message is sent. To avoid cluttering non-Pi New Chats, the chip is hidden on New Chat by default (`composer_picker = "pi_chats"`) and can be opted into in Settings.
 - **Not a tab inside Zeron's native model picker:** Zeron does not expose a stable extension point inside the model picker popover; the plugin integrates inline immediately beside it instead.
 - **Direct validated writes:** editing saves `profiles.json` directly (preserving unknown fields and creating a `.bak` backup) rather than reimplementing `gentle-pi`'s global "Make default" frontmatter sync.
